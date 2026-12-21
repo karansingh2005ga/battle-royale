@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Mini Battle Royale</title>
+<style>
+  body { margin: 0; background: #111; color: #fff; font-family: sans-serif; text-align: center; touch-action: none; overflow: hidden; }
+  input, button { font-size: 18px; padding: 12px; margin: 6px; border-radius: 10px; border: none; width: 80%; max-width: 300px; }
+  button { background: #ff5722; color: #fff; font-weight: bold; }
+  .hidden { display: none; }
+  canvas { display: block; margin: 0 auto; background: #1b2b1b; }
+  #fire { position: fixed; right: 20px; bottom: 30px; width: 100px; height: 100px; border-radius: 50%; font-size: 20px; }
+  #stick { position: fixed; left: 20px; bottom: 30px; width: 120px; height: 120px; border-radius: 50%; background: rgba(255,255,255,0.2); }
+  #knob { position: absolute; left: 40px; top: 40px; width: 40px; height: 40px; border-radius: 50%; background: rgba(255,255,255,0.7); }
+</style>
+</head>
+<body>
+<div id="home">
+  <h1>Mini Battle Royale</h1>
+  <input id="name" placeholder="Your name"><br>
+  <button onclick="socket.emit('create', name())">Create room</button><br>
+  <input id="code" placeholder="Room code" maxlength="4"><br>
+  <button onclick="socket.emit('join', { code: $('code').value, name: name() })">Join room</button>
+  <p id="error"></p>
+</div>
+
+<div id="lobby" class="hidden">
+  <h2>Room code: <span id="roomcode"></span></h2>
+  <div id="plist"></div>
+  <button id="startbtn" class="hidden" onclick="socket.emit('start')">Start game</button>
+</div>
+
+<div id="game" class="hidden">
+  <canvas id="cv"></canvas>
+  <div id="stick"><div id="knob"></div></div>
+  <button id="fire">FIRE</button>
+</div>
+
+<div id="over" class="hidden">
+  <h1 id="winner"></h1>
+  <button onclick="location.reload()">Play again</button>
+</div>
+
+<script src="/socket.io/socket.io.js"></script>
+<script>
+  const socket = io();
+  const $ = id => document.getElementById(id);
+  const name = () => $('name').value || 'Player';
+  let me = null;
+  let state = null;
+  function show(id) {
+    ['home', 'lobby', 'game', 'over'].forEach(x => $(x).classList.add('hidden'));
+    $(id).classList.remove('hidden');
+  }
+  socket.on('err', m => { $('error').textContent = m; });
+  socket.on('joined', d => {
+    me = d.id;
+    show('lobby');
+    $('roomcode').textContent = d.code;
+    if (d.host) $('startbtn').classList.remove('hidden');
+  });
+  socket.on('lobby', names => { $('plist').innerHTML = names.map(n => '<div>' + n + '</div>').join(''); });
+  socket.on('state', s => { state = s; show('game'); draw(); });
+  socket.on('over', w => { show('over'); $('winner').textContent = 'Winner: ' + w; });
+
+  const cv = $('cv');
+  const ctx = cv.getContext('2d');
+  function resize() {
+    const s = Math.min(window.innerWidth, window.innerHeight);
+    cv.width = s; cv.height = s;
+  }
+  window.onresize = resize;
+  resize();
+  const colors = ['#ff5252', '#40c4ff', '#ffd740', '#69f0ae'];
+
+  function draw() {
+    const k = cv.width / 1000;
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    ctx.strokeStyle = '#00e5ff';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(state.zone.x * k, state.zone.y * k, state.zone.r * k, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = '#fff';
+    state.bullets.forEach(b => ctx.fillRect(b.x * k - 2, b.y * k - 2, 4, 4));
+    state.players.forEach((p, i) => {
+      if (!p.alive) return;
+      ctx.fillStyle = colors[i % 4];
+      ctx.beginPath();
+      ctx.arc(p.x * k, p.y * k, p.id === me ? 11 : 9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fff';
+      ctx.font = '11px sans-serif';
+      ctx.fillText(p.name + ' ' + p.hp, p.x * k - 18, p.y * k - 14);
+    });
+  }
+
+  const stick = $('stick'), knob = $('knob');
+  function moveStick(e) {
+    const t = e.touches ? e.touches[0] : e;
+    const r = stick.getBoundingClientRect();
+    let x = (t.clientX - r.left - 60) / 60;
+    let y = (t.clientY - r.top - 60) / 60;
+    const len = Math.hypot(x, y);
+    if (len > 1) { x /= len; y /= len; }
+    knob.style.left = (40 + x * 40) + 'px';
+    knob.style.top = (40 + y * 40) + 'px';
+    socket.emit('move', { x, y });
+    e.preventDefault();
+  }
+  function endStick() {
+    knob.style.left = '40px'; knob.style.top = '40px';
+    socket.emit('move', { x: 0, y: 0 });
+  }
+  stick.addEventListener('touchstart', moveStick);
+  stick.addEventListener('touchmove', moveStick);
+  stick.addEventListener('touchend', endStick);
+
+  let firing = null;
+  const fire = $('fire');
+  fire.addEventListener('touchstart', e => { socket.emit('fire'); firing = setInterval(() => socket.emit('fire'), 200); e.preventDefault(); });
+  fire.addEventListener('touchend', () => { clearInterval(firing); });
+  fire.addEventListener('click', () => socket.emit('fire'));
+</script>
+</body>
+</html>
